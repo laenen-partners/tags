@@ -20,12 +20,19 @@ const (
 
 // Well-known prefixes used across services.
 const (
-	PrefixTenant    = "tenant"
-	PrefixWorkspace = "workspace"
-	PrefixPrincipal = "principal"
-	PrefixEntity    = "entity"
-	PrefixTeam      = "team"
-	PrefixStatus    = "status"
+	PrefixTenant         = "tenant"
+	PrefixWorkspace      = "workspace"
+	PrefixPrincipal      = "principal"
+	PrefixEntity         = "entity"
+	PrefixTeam           = "team"
+	PrefixStatus         = "status"
+	PrefixDisabledReason = "disabled-reason"
+)
+
+// Well-known status values.
+const (
+	StatusActive   = "active"
+	StatusDisabled = "disabled"
 )
 
 // Set is an ordered collection of unique key:value tags.
@@ -189,7 +196,20 @@ func (s Set) HasKeys(keys ...string) bool {
 // --- Mutation (immutable — returns new Set) ---
 
 // With returns a new Set with the key:value pair added or replaced.
-func (s Set) With(key, value string) Set {
+// Returns an error if the key or value is invalid.
+func (s Set) With(key, value string) (Set, error) {
+	if err := validateKey(key); err != nil {
+		return Set{}, err
+	}
+	if err := validateValue(value); err != nil {
+		return Set{}, err
+	}
+	return s.with(key, value), nil
+}
+
+// with is the unchecked internal version of With, used when key and value
+// are known-good constants.
+func (s Set) with(key, value string) Set {
 	cp := s.Map()
 	cp[key] = value
 	return Set{m: cp}
@@ -213,17 +233,73 @@ func (s Set) Merge(other Set) Set {
 
 // --- Builders ---
 
-// Build creates a "key:value" tag string.
-func Build(key, value string) string {
+// Build creates a validated "key:value" tag string.
+// Returns an error if the key or value contains invalid characters.
+func Build(key, value string) (string, error) {
+	if err := validateKey(key); err != nil {
+		return "", err
+	}
+	if err := validateValue(value); err != nil {
+		return "", err
+	}
+	return key + Separator + value, nil
+}
+
+// build is the unchecked internal version of Build, used when key and value
+// are known-good constants.
+func build(key, value string) string {
 	return key + Separator + value
 }
 
-func Tenant(id string) string    { return Build(PrefixTenant, id) }
-func Workspace(id string) string { return Build(PrefixWorkspace, id) }
-func Principal(id string) string { return Build(PrefixPrincipal, id) }
-func Entity(id string) string    { return Build(PrefixEntity, id) }
-func Team(id string) string      { return Build(PrefixTeam, id) }
-func Status(s string) string     { return Build(PrefixStatus, s) }
+func Tenant(id string) (string, error)    { return Build(PrefixTenant, id) }
+func Workspace(id string) (string, error) { return Build(PrefixWorkspace, id) }
+func Principal(id string) (string, error) { return Build(PrefixPrincipal, id) }
+func Entity(id string) (string, error)    { return Build(PrefixEntity, id) }
+func Team(id string) (string, error)      { return Build(PrefixTeam, id) }
+func Status(s string) (string, error)     { return Build(PrefixStatus, s) }
+
+// Active returns the tag string for an active status.
+func Active() string { return build(PrefixStatus, StatusActive) }
+
+// Disabled returns the tag strings for a disabled status with the given reason.
+// Returns an error if the reason contains invalid characters.
+func Disabled(reason string) (status, disabledReason string, err error) {
+	if err := validateValue(reason); err != nil {
+		return "", "", err
+	}
+	return build(PrefixStatus, StatusDisabled), build(PrefixDisabledReason, reason), nil
+}
+
+// --- Status helpers ---
+
+// IsActive reports whether the set has status:active.
+func (s Set) IsActive() bool {
+	return s.m[PrefixStatus] == StatusActive
+}
+
+// IsDisabled reports whether the set has status:disabled.
+func (s Set) IsDisabled() bool {
+	return s.m[PrefixStatus] == StatusDisabled
+}
+
+// DisabledReason returns the disabled reason, or empty string if not set.
+func (s Set) DisabledReason() string {
+	return s.m[PrefixDisabledReason]
+}
+
+// Enable returns a new Set with status set to active and any disabled reason removed.
+func (s Set) Enable() Set {
+	return s.with(PrefixStatus, StatusActive).Without(PrefixDisabledReason)
+}
+
+// Disable returns a new Set with status set to disabled and the given reason.
+// Returns an error if the reason contains invalid characters.
+func (s Set) Disable(reason string) (Set, error) {
+	if err := validateValue(reason); err != nil {
+		return Set{}, err
+	}
+	return s.with(PrefixStatus, StatusDisabled).with(PrefixDisabledReason, reason), nil
+}
 
 // --- Postgres helpers ---
 

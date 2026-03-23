@@ -13,15 +13,38 @@ func TestBuild(t *testing.T) {
 		{"_user", "svc-1", "_user:svc-1"},
 	}
 	for _, tt := range tests {
-		if got := Build(tt.key, tt.value); got != tt.want {
+		got, err := Build(tt.key, tt.value)
+		if err != nil {
+			t.Fatalf("Build(%q, %q) error: %v", tt.key, tt.value, err)
+		}
+		if got != tt.want {
 			t.Errorf("Build(%q, %q) = %q, want %q", tt.key, tt.value, got, tt.want)
 		}
 	}
 }
 
+func TestBuild_Error(t *testing.T) {
+	tests := []struct {
+		name, key, value string
+	}{
+		{"uppercase key", "Owner", "user-1"},
+		{"space in key", "my key", "value"},
+		{"uppercase value", "key", "Value"},
+		{"space in value", "key", "my value"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Build(tt.key, tt.value)
+			if err == nil {
+				t.Errorf("Build(%q, %q) should have returned an error", tt.key, tt.value)
+			}
+		})
+	}
+}
+
 func TestShorthandBuilders(t *testing.T) {
 	tests := []struct {
-		fn   func(string) string
+		fn   func(string) (string, error)
 		arg  string
 		want string
 	}{
@@ -33,8 +56,23 @@ func TestShorthandBuilders(t *testing.T) {
 		{Status, "running", "status:running"},
 	}
 	for _, tt := range tests {
-		if got := tt.fn(tt.arg); got != tt.want {
+		got, err := tt.fn(tt.arg)
+		if err != nil {
+			t.Fatalf("builder(%q) error: %v", tt.arg, err)
+		}
+		if got != tt.want {
 			t.Errorf("got %q, want %q", got, tt.want)
+		}
+	}
+}
+
+func TestShorthandBuilders_Error(t *testing.T) {
+	fns := []func(string) (string, error){
+		Tenant, Workspace, Principal, Entity, Team, Status,
+	}
+	for _, fn := range fns {
+		if _, err := fn("INVALID"); err == nil {
+			t.Error("shorthand builder should reject invalid values")
 		}
 	}
 }
@@ -230,7 +268,10 @@ func TestHasKeys(t *testing.T) {
 
 func TestWith(t *testing.T) {
 	s := MustNew("owner:user-1")
-	s2 := s.With("tenant", "acme")
+	s2, err := s.With("tenant", "acme")
+	if err != nil {
+		t.Fatalf("With() error: %v", err)
+	}
 	if s2.Len() != 2 {
 		t.Errorf("With() Len = %d, want 2", s2.Len())
 	}
@@ -241,12 +282,25 @@ func TestWith(t *testing.T) {
 
 func TestWith_Override(t *testing.T) {
 	s := MustNew("owner:user-1")
-	s2 := s.With("owner", "user-2")
+	s2, err := s.With("owner", "user-2")
+	if err != nil {
+		t.Fatalf("With() error: %v", err)
+	}
 	if v := s2.Value("owner"); v != "user-2" {
 		t.Errorf("With() override: got %q, want user-2", v)
 	}
 	if v := s.Value("owner"); v != "user-1" {
 		t.Error("With() should not mutate original")
+	}
+}
+
+func TestWith_Error(t *testing.T) {
+	s := MustNew("owner:user-1")
+	if _, err := s.With("INVALID", "value"); err == nil {
+		t.Error("With() should reject invalid key")
+	}
+	if _, err := s.With("key", "INVALID"); err == nil {
+		t.Error("With() should reject invalid value")
 	}
 }
 
@@ -359,6 +413,138 @@ func TestRoundTrip(t *testing.T) {
 	roundTripped := FromStrings(original.Strings())
 	if !roundTripped.HasAll(original) || !original.HasAll(roundTripped) {
 		t.Error("round-trip through Strings/FromStrings should preserve all tags")
+	}
+}
+
+func TestActive(t *testing.T) {
+	got := Active()
+	if got != "status:active" {
+		t.Errorf("Active() = %q, want status:active", got)
+	}
+}
+
+func TestDisabled(t *testing.T) {
+	status, reason, err := Disabled("terms-of-service")
+	if err != nil {
+		t.Fatalf("Disabled() error: %v", err)
+	}
+	if status != "status:disabled" {
+		t.Errorf("Disabled() status = %q, want status:disabled", status)
+	}
+	if reason != "disabled-reason:terms-of-service" {
+		t.Errorf("Disabled() reason = %q, want disabled-reason:terms-of-service", reason)
+	}
+}
+
+func TestDisabled_Error(t *testing.T) {
+	if _, _, err := Disabled("INVALID"); err == nil {
+		t.Error("Disabled() should reject invalid reason")
+	}
+	if _, _, err := Disabled("has space"); err == nil {
+		t.Error("Disabled() should reject reason with spaces")
+	}
+}
+
+func TestIsActive(t *testing.T) {
+	s := MustNew("tenant:acme", "status:active")
+	if !s.IsActive() {
+		t.Error("IsActive() should be true")
+	}
+	if s.IsDisabled() {
+		t.Error("IsDisabled() should be false for active set")
+	}
+}
+
+func TestIsDisabled(t *testing.T) {
+	s := MustNew("tenant:acme", "status:disabled", "disabled-reason:fraud")
+	if !s.IsDisabled() {
+		t.Error("IsDisabled() should be true")
+	}
+	if s.IsActive() {
+		t.Error("IsActive() should be false for disabled set")
+	}
+	if r := s.DisabledReason(); r != "fraud" {
+		t.Errorf("DisabledReason() = %q, want fraud", r)
+	}
+}
+
+func TestDisabledReason_Empty(t *testing.T) {
+	s := MustNew("tenant:acme", "status:active")
+	if r := s.DisabledReason(); r != "" {
+		t.Errorf("DisabledReason() = %q, want empty for active set", r)
+	}
+}
+
+func TestEnable(t *testing.T) {
+	s := MustNew("tenant:acme", "status:disabled", "disabled-reason:fraud")
+	enabled := s.Enable()
+	if !enabled.IsActive() {
+		t.Error("Enable() should set status to active")
+	}
+	if enabled.Has(PrefixDisabledReason) {
+		t.Error("Enable() should remove disabled-reason")
+	}
+	if enabled.Value("tenant") != "acme" {
+		t.Error("Enable() should preserve other tags")
+	}
+	// Original unchanged
+	if !s.IsDisabled() {
+		t.Error("Enable() should not mutate original")
+	}
+}
+
+func TestDisable(t *testing.T) {
+	s := MustNew("tenant:acme", "status:active")
+	disabled, err := s.Disable("terms-of-service")
+	if err != nil {
+		t.Fatalf("Disable() error: %v", err)
+	}
+	if !disabled.IsDisabled() {
+		t.Error("Disable() should set status to disabled")
+	}
+	if r := disabled.DisabledReason(); r != "terms-of-service" {
+		t.Errorf("Disable() reason = %q, want terms-of-service", r)
+	}
+	if disabled.Value("tenant") != "acme" {
+		t.Error("Disable() should preserve other tags")
+	}
+	// Original unchanged
+	if !s.IsActive() {
+		t.Error("Disable() should not mutate original")
+	}
+}
+
+func TestDisable_Error(t *testing.T) {
+	s := MustNew("tenant:acme", "status:active")
+	if _, err := s.Disable("INVALID"); err == nil {
+		t.Error("Disable() should reject invalid reason")
+	}
+	if _, err := s.Disable("has space"); err == nil {
+		t.Error("Disable() should reject reason with spaces")
+	}
+}
+
+func TestDisable_OverrideReason(t *testing.T) {
+	s := MustNew("status:disabled", "disabled-reason:fraud")
+	updated, err := s.Disable("terms-of-service")
+	if err != nil {
+		t.Fatalf("Disable() error: %v", err)
+	}
+	if r := updated.DisabledReason(); r != "terms-of-service" {
+		t.Errorf("Disable() should override reason: got %q, want terms-of-service", r)
+	}
+}
+
+func TestNoStatus(t *testing.T) {
+	var s Set
+	if s.IsActive() {
+		t.Error("zero Set should not be active")
+	}
+	if s.IsDisabled() {
+		t.Error("zero Set should not be disabled")
+	}
+	if r := s.DisabledReason(); r != "" {
+		t.Errorf("zero Set DisabledReason() = %q, want empty", r)
 	}
 }
 

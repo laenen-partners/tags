@@ -52,16 +52,21 @@ s := tags.FromStrings(row.Tags)
 
 ### Convenience builders
 
+All builders validate their input and return an error if the value contains invalid characters.
+
 ```go
-tags.Tenant("acme")           // "tenant:acme"
-tags.Workspace("ws-1")        // "workspace:ws-1"
-tags.Principal("user-1")      // "principal:user-1"
-tags.Entity("file-abc")       // "entity:file-abc"
-tags.Team("platform")         // "team:platform"
-tags.Status("running")        // "status:running"
+tag, err := tags.Tenant("acme")           // "tenant:acme", nil
+tag, err := tags.Workspace("ws-1")        // "workspace:ws-1", nil
+tag, err := tags.Principal("user-1")      // "principal:user-1", nil
+tag, err := tags.Entity("file-abc")       // "entity:file-abc", nil
+tag, err := tags.Team("platform")         // "team:platform", nil
+tag, err := tags.Status("running")        // "status:running", nil
 
 // Any prefix
-tags.Build("custom", "value") // "custom:value"
+tag, err := tags.Build("custom", "value") // "custom:value", nil
+
+// Invalid input is rejected
+_, err := tags.Tenant("ACME")             // error: invalid character
 ```
 
 ### Lookup
@@ -95,12 +100,47 @@ s.HasAll(required)            // true if s contains every tag in required (key +
 s.HasKeys("tenant", "team")   // true if both keys exist (any value)
 ```
 
+### Enabled / disabled status
+
+Every entity can carry a consistent active/disabled lifecycle, inspired by the [Stripe API pattern](https://docs.stripe.com). When an entity is disabled, a machine-readable reason is always required — making it trivial to show why something is off and what to do about it.
+
+```go
+// Start active
+s, _ := tags.New(tags.Active(), "tenant:acme")
+s.IsActive()        // true
+s.IsDisabled()      // false
+s.DisabledReason()  // ""
+
+// Disable with a reason
+s2, err := s.Disable("terms-of-service")
+s2.IsActive()        // false
+s2.IsDisabled()      // true
+s2.DisabledReason()  // "terms-of-service"
+
+// Re-enable (reason is removed automatically)
+s3 := s2.Enable()
+s3.IsActive()        // true
+s3.DisabledReason()  // ""
+```
+
+The `Disabled` builder creates both tag strings at once for use in `New`:
+
+```go
+status, reason, err := tags.Disabled("fraud")
+s, _ := tags.New(status, reason, "tenant:acme")
+// status:disabled, disabled-reason:fraud, tenant:acme
+```
+
+All inputs are validated — `Disable("INVALID REASON")` returns an error.
+
+This gives you a uniform way to filter, display, and act on disabled entities across every service — no ad-hoc boolean columns needed.
+
 ### Mutation (immutable)
 
 All mutation methods return a new `Set`, leaving the original unchanged.
 
 ```go
-s2 := s.With("status", "done")       // add or replace
+s2, err := s.With("status", "done")  // add or replace (validates input)
 s3 := s.Without("status")            // remove keys
 s4 := s.Merge(other)                 // combine sets (other wins on conflict)
 ```
@@ -169,7 +209,8 @@ err := tags.ValidateAll([]string{...})         // first error
 | `principal` | `tags.PrefixPrincipal` | Actor (user, service account, API key) |
 | `entity` | `tags.PrefixEntity` | The resource being tagged |
 | `team` | `tags.PrefixTeam` | Organizational grouping |
-| `status` | `tags.PrefixStatus` | Lifecycle state for facet filtering |
+| `status` | `tags.PrefixStatus` | Lifecycle state (`active`, `disabled`) |
+| `disabled-reason` | `tags.PrefixDisabledReason` | Machine-readable reason an entity is disabled |
 
 Custom prefixes are always allowed via `tags.Build(key, value)`.
 
@@ -177,7 +218,7 @@ Custom prefixes are always allowed via `tags.Build(key, value)`.
 
 - **Map-backed, slice-serialized** — `Set` uses `map[string]string` internally for O(1) lookups, but serializes to sorted `[]string` for deterministic Postgres storage and GIN indexing.
 - **Immutable mutation** — `With`, `Without`, and `Merge` return new sets. No accidental side effects when passing tags between services.
-- **Validate on write, not read** — `FromStrings` silently skips invalid tags so the read path never fails. Validation is explicit at API boundaries via `Validate`/`ValidateAll`.
+- **Validate on write, not read** — `FromStrings` silently skips invalid tags so the read path never fails. All builders (`Build`, `Tenant`, `With`, `Disable`, etc.) validate their input and return errors for invalid characters. Additional boundary validation is available via `Validate`/`ValidateAll`.
 - **Internal prefix convention** — `_` prefixed keys are auto-injected by middleware (from `X-User-ID`, `X-Service-ID` headers) and stripped before API responses.
 - **Zero value is safe** — an uninitialized `Set` behaves as empty for all read operations.
 
