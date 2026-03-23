@@ -27,12 +27,21 @@ const (
 	PrefixTeam           = "team"
 	PrefixStatus         = "status"
 	PrefixDisabledReason = "disabled-reason"
+	PrefixVisibility     = "visibility"
 )
 
 // Well-known status values.
 const (
 	StatusActive   = "active"
 	StatusDisabled = "disabled"
+)
+
+// Well-known visibility values.
+const (
+	VisibilityPublic       = "public"       // all workspace members
+	VisibilityRestricted   = "restricted"   // team-gated
+	VisibilityPrivate      = "private"      // owner/creator only
+	VisibilityConfidential = "confidential" // admins only
 )
 
 // Set is an ordered collection of unique key:value tags.
@@ -299,6 +308,40 @@ func (s Set) Disable(reason string) (Set, error) {
 		return Set{}, err
 	}
 	return s.with(PrefixStatus, StatusDisabled).with(PrefixDisabledReason, reason), nil
+}
+
+// --- Visibility helpers ---
+
+// Visibility builders return tag strings for use with New.
+func Public() string       { return build(PrefixVisibility, VisibilityPublic) }
+func Restricted() string   { return build(PrefixVisibility, VisibilityRestricted) }
+func Private() string      { return build(PrefixVisibility, VisibilityPrivate) }
+func Confidential() string { return build(PrefixVisibility, VisibilityConfidential) }
+
+// Visibility returns the visibility value, or empty string if unset.
+func (s Set) Visibility() string {
+	return s.m[PrefixVisibility]
+}
+
+// IsPublic reports whether the set has visibility:public or no visibility tag (default).
+func (s Set) IsPublic() bool {
+	v, ok := s.m[PrefixVisibility]
+	return !ok || v == VisibilityPublic
+}
+
+// IsRestricted reports whether the set has visibility:restricted.
+func (s Set) IsRestricted() bool {
+	return s.m[PrefixVisibility] == VisibilityRestricted
+}
+
+// IsPrivate reports whether the set has visibility:private.
+func (s Set) IsPrivate() bool {
+	return s.m[PrefixVisibility] == VisibilityPrivate
+}
+
+// IsConfidential reports whether the set has visibility:confidential.
+func (s Set) IsConfidential() bool {
+	return s.m[PrefixVisibility] == VisibilityConfidential
 }
 
 // --- Postgres helpers ---

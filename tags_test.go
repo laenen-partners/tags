@@ -548,6 +548,106 @@ func TestNoStatus(t *testing.T) {
 	}
 }
 
+func TestVisibilityBuilders(t *testing.T) {
+	tests := []struct {
+		fn   func() string
+		want string
+	}{
+		{Public, "visibility:public"},
+		{Restricted, "visibility:restricted"},
+		{Private, "visibility:private"},
+		{Confidential, "visibility:confidential"},
+	}
+	for _, tt := range tests {
+		if got := tt.fn(); got != tt.want {
+			t.Errorf("got %q, want %q", got, tt.want)
+		}
+	}
+}
+
+func TestVisibility(t *testing.T) {
+	s := MustNew("tenant:acme", "visibility:restricted")
+	if v := s.Visibility(); v != "restricted" {
+		t.Errorf("Visibility() = %q, want restricted", v)
+	}
+}
+
+func TestVisibility_Unset(t *testing.T) {
+	s := MustNew("tenant:acme")
+	if v := s.Visibility(); v != "" {
+		t.Errorf("Visibility() = %q, want empty for unset", v)
+	}
+}
+
+func TestIsPublic(t *testing.T) {
+	// Explicit public
+	s := MustNew("tenant:acme", "visibility:public")
+	if !s.IsPublic() {
+		t.Error("IsPublic() should be true for visibility:public")
+	}
+
+	// Unset defaults to public
+	s2 := MustNew("tenant:acme")
+	if !s2.IsPublic() {
+		t.Error("IsPublic() should be true when visibility is unset")
+	}
+
+	// Not public
+	s3 := MustNew("tenant:acme", "visibility:restricted")
+	if s3.IsPublic() {
+		t.Error("IsPublic() should be false for visibility:restricted")
+	}
+}
+
+func TestIsRestricted(t *testing.T) {
+	s := MustNew("tenant:acme", "visibility:restricted")
+	if !s.IsRestricted() {
+		t.Error("IsRestricted() should be true")
+	}
+	if s.IsPublic() {
+		t.Error("IsPublic() should be false for restricted")
+	}
+}
+
+func TestIsPrivate(t *testing.T) {
+	s := MustNew("tenant:acme", "visibility:private")
+	if !s.IsPrivate() {
+		t.Error("IsPrivate() should be true")
+	}
+	if s.IsPublic() {
+		t.Error("IsPublic() should be false for private")
+	}
+}
+
+func TestIsConfidential(t *testing.T) {
+	s := MustNew("tenant:acme", "visibility:confidential")
+	if !s.IsConfidential() {
+		t.Error("IsConfidential() should be true")
+	}
+	if s.IsPublic() {
+		t.Error("IsPublic() should be false for confidential")
+	}
+}
+
+func TestVisibility_ZeroValue(t *testing.T) {
+	var s Set
+	if !s.IsPublic() {
+		t.Error("zero Set should be public (default)")
+	}
+	if s.IsRestricted() {
+		t.Error("zero Set should not be restricted")
+	}
+	if s.IsPrivate() {
+		t.Error("zero Set should not be private")
+	}
+	if s.IsConfidential() {
+		t.Error("zero Set should not be confidential")
+	}
+	if v := s.Visibility(); v != "" {
+		t.Errorf("zero Set Visibility() = %q, want empty", v)
+	}
+}
+
 func TestColonInValue(t *testing.T) {
 	s, err := New("entity:urn:file:abc", "principal:service:api-gateway")
 	if err != nil {

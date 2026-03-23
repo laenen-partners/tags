@@ -135,6 +135,41 @@ All inputs are validated — `Disable("INVALID REASON")` returns an error.
 
 This gives you a uniform way to filter, display, and act on disabled entities across every service — no ad-hoc boolean columns needed.
 
+### Visibility
+
+Every entity can declare who is allowed to see it. The `visibility` tag uses a small set of well-known values that map directly to access control rules in `ScopedStore`.
+
+```go
+// Default — all workspace members can see it
+s, _ := tags.New(tags.Public(), "tenant:acme")
+s.IsPublic()       // true
+
+// Or simply omit the tag — unset defaults to public
+s2 := tags.MustNew("tenant:acme")
+s2.IsPublic()      // true
+
+// Team-gated
+s3 := tags.MustNew(tags.Restricted(), "tenant:acme", "team:platform")
+s3.IsRestricted()  // true
+s3.IsPublic()      // false
+s3.Visibility()    // "restricted"
+
+// Owner/creator only
+s4 := tags.MustNew(tags.Private(), "tenant:acme", "principal:user-1")
+s4.IsPrivate()     // true
+
+// Admins only
+s5 := tags.MustNew(tags.Confidential(), "tenant:acme")
+s5.IsConfidential() // true
+```
+
+| Visibility | Tag | Who can see | ScopedStore behavior |
+|---|---|---|---|
+| (unset) / `public` | `visibility:public` | All workspace members | No filter |
+| `restricted` | `visibility:restricted` | Members of assigned teams | `ExcludeTag` + `UnlessTags` |
+| `private` | `visibility:private` | Creator only | `ExcludeTag` + `UnlessTags` with `principal:` tag |
+| `confidential` | `visibility:confidential` | Admins only | `ExcludeTag`, no `UnlessTags` bypass |
+
 ### Mutation (immutable)
 
 All mutation methods return a new `Set`, leaving the original unchanged.
@@ -211,6 +246,7 @@ err := tags.ValidateAll([]string{...})         // first error
 | `team` | `tags.PrefixTeam` | Organizational grouping |
 | `status` | `tags.PrefixStatus` | Lifecycle state (`active`, `disabled`) |
 | `disabled-reason` | `tags.PrefixDisabledReason` | Machine-readable reason an entity is disabled |
+| `visibility` | `tags.PrefixVisibility` | Access control level (`public`, `restricted`, `private`, `confidential`) |
 
 Custom prefixes are always allowed via `tags.Build(key, value)`.
 
